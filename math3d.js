@@ -1,0 +1,25 @@
+/* Small WebGL 1 renderer. Geometry, camera, picking and a 2D HUD; no CDN or assets. */
+(function(root){
+'use strict';
+var E=root.Tactics,PI=Math.PI;
+function hex(s){return [parseInt(s.slice(1,3),16)/255,parseInt(s.slice(3,5),16)/255,parseInt(s.slice(5,7),16)/255]}
+function mul(a,b){var o=new Float32Array(16);for(var c=0;c<4;c++)for(var r=0;r<4;r++){var n=0;for(var k=0;k<4;k++)n+=a[k*4+r]*b[c*4+k];o[c*4+r]=n}return o}
+function norm(a){var n=Math.hypot(a[0],a[1],a[2])||1;return a.map(function(v){return v/n})}
+function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+function look(eye,target){var z=norm(eye.map(function(v,i){return v-target[i]})),x=norm(cross([0,1,0],z)),y=cross(z,x);return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,eye),-dot(y,eye),-dot(z,eye),1])}
+function ortho(l,r,b,t,n,f){return new Float32Array([2/(r-l),0,0,0,0,2/(t-b),0,0,0,0,-2/(f-n),0,-(r+l)/(r-l),-(t+b)/(t-b),-(f+n)/(f-n),1])}
+function transform(m,p){var w=m[3]*p[0]+m[7]*p[1]+m[11]*p[2]+m[15];return [(m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12])/w,(m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13])/w,(m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14])/w]}
+function camera(width,height,yaw,elevation,zoom){var aspect=width/height,vertical=Math.max(7.4,8.8/aspect)*zoom,eye=[Math.sin(yaw)*19*Math.cos(elevation),19*Math.sin(elevation),Math.cos(yaw)*19*Math.cos(elevation)],target=[0,0.2,0];return {vp:mul(ortho(-vertical*aspect,vertical*aspect,-vertical,vertical,0.1,60),look(eye,target)),eye:eye,target:target,vertical:vertical,aspect:aspect}}
+function project(cam,p,w,h){var v=transform(cam.vp,p);return {x:(v[0]+1)*w/2,y:(1-v[1])*h/2,z:v[2]}}
+function route(s,from,to,team){var q=[{x:from.x,y:from.y,path:[from]}],seen={};seen[from.x+','+from.y]=true;while(q.length){var p=q.shift();if(p.x===to.x&&p.y===to.y)return p.path;[[1,0],[-1,0],[0,1],[0,-1]].forEach(function(d){var x=p.x+d[0],y=p.y+d[1],key=x+','+y,occupant=E.at(s,x,y);if(x<0||x>=12||y<0||y>=10||s.map[y][x]||seen[key]||(occupant&&occupant.team!==team))return;seen[key]=true;q.push({x:x,y:y,path:p.path.concat([{x:x,y:y}])})})}return [from,to]}
+function ground(cam,x,y,w,h){var z=norm(cam.eye.map(function(v,i){return v-cam.target[i]})),right=norm(cross([0,1,0],z)),up=cross(z,right),nx=(x/w*2-1)*cam.vertical*cam.aspect,ny=(1-y/h*2)*cam.vertical,origin=cam.target.map(function(v,i){return v+right[i]*nx+up[i]*ny}),t=origin[1]/z[1];return {x:origin[0]-z[0]*t,z:origin[2]-z[2]*t}}
+function Mesh(){this.v=[];this.offset=[0,0,0];this.angle=0}
+Mesh.prototype.point=function(p){var s=Math.sin(this.angle),c=Math.cos(this.angle);return [p[0]*c+p[2]*s+this.offset[0],p[1]+this.offset[1],-p[0]*s+p[2]*c+this.offset[2]]};
+Mesh.prototype.tri=function(a,b,c,col,glow){a=this.point(a);b=this.point(b);c=this.point(c);var n=norm(cross(b.map(function(v,i){return v-a[i]}),c.map(function(v,i){return v-a[i]}))),color=typeof col==='string'?hex(col):col,self=this;[a,b,c].forEach(function(p){self.v.push(p[0],p[1],p[2],n[0],n[1],n[2],color[0],color[1],color[2],glow||0)})};
+Mesh.prototype.quad=function(a,b,c,d,col,glow){this.tri(a,b,c,col,glow);this.tri(a,c,d,col,glow)};
+Mesh.prototype.box=function(x,y,z,sx,sy,sz,c,g){var x0=x-sx/2,x1=x+sx/2,y0=y-sy/2,y1=y+sy/2,z0=z-sz/2,z1=z+sz/2;this.quad([x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],c,g);this.quad([x0,y0,z1],[x0,y0,z0],[x1,y0,z0],[x1,y0,z1],c,g);this.quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],c,g);this.quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],c,g);this.quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],c,g);this.quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],c,g)};
+Mesh.prototype.disk=function(x,y,z,r,col,segments){segments=segments||24;for(var i=0;i<segments;i++){var a=i*PI*2/segments,b=(i+1)*PI*2/segments;this.tri([x,y,z],[x+Math.cos(b)*r,y,z+Math.sin(b)*r],[x+Math.cos(a)*r,y,z+Math.sin(a)*r],col,1)}};
+Mesh.prototype.ring=function(x,y,z,r,width,col,segments){segments=segments||28;for(var i=0;i<segments;i++){var a=i*PI*2/segments,b=(i+1)*PI*2/segments,ri=r-width;this.quad([x+Math.cos(a)*r,y,z+Math.sin(a)*r],[x+Math.cos(b)*r,y,z+Math.sin(b)*r],[x+Math.cos(b)*ri,y,z+Math.sin(b)*ri],[x+Math.cos(a)*ri,y,z+Math.sin(a)*ri],col,1)}};
+Mesh.prototype.cylinder=function(x,y,z,r,h,col,segments){segments=segments||10;for(var i=0;i<segments;i++){var a=i*PI*2/segments,b=(i+1)*PI*2/segments;this.tri([x,y+h/2,z],[x+Math.cos(b)*r,y+h/2,z+Math.sin(b)*r],[x+Math.cos(a)*r,y+h/2,z+Math.sin(a)*r],col);this.quad([x+Math.cos(a)*r,y-h/2,z+Math.sin(a)*r],[x+Math.cos(b)*r,y-h/2,z+Math.sin(b)*r],[x+Math.cos(b)*r,y+h/2,z+Math.sin(b)*r],[x+Math.cos(a)*r,y+h/2,z+Math.sin(a)*r],col)}};
+Mesh.prototype.beam=function(a,b,r,col){var d=norm(b.map(function(v,i){return v-a[i]})),v=norm(cross(d,Math.abs(d[1])>.95?[1,0,0]:[0,1,0])),w=cross(d,v),pts=[];for(var end=0;end<2;end++)for(var i=0;i<4;i++){var angle=i*PI/2+PI/4,at=end?b:a;pts.push(at.map(function(n,j){return n+r*(Math.cos(angle)*v[j]+Math.sin(angle)*w[j])}))}for(var j=0;j<4;j++)this.quad(pts[j],pts[(j+1)%4],pts[(j+1)%4+4],pts[j+4],col,1)};
